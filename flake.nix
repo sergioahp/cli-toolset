@@ -13,6 +13,38 @@
 
   outputs = inputs@{ flake-parts, ... }:
     let
+      mkSmartCopy = pkgs: pkgs.writeShellScript "smart-copy" ''
+        if [ -n "$WAYLAND_DISPLAY" ]; then
+          ${pkgs.wl-clipboard}/bin/wl-copy
+        elif [ -n "$DISPLAY" ]; then
+          ${pkgs.xclip}/bin/xclip -selection clipboard
+        else
+          cat > /dev/null
+        fi
+      '';
+      mkWrappedFzf = pkgs: let
+        fzf-config = pkgs.writeText "fzf-config" ''
+          --layout=reverse
+          --info=inline
+          --height=40%
+          --bind='ctrl-/:toggle-preview'
+          --multi
+        '';
+        smart-copy = mkSmartCopy pkgs;
+        pkg = pkgs.fzf;
+        mainProg = pkg.meta.mainProgram or pkg.pname;
+      in pkgs.symlinkJoin {
+        inherit (pkg) name meta;
+        paths = [ pkg ];
+        nativeBuildInputs = [ pkgs.makeWrapper ];
+        postBuild = ''
+          wrapProgram $out/bin/${mainProg} \
+            --set FZF_DEFAULT_OPTS_FILE "${fzf-config}" \
+            --set FZF_CTRL_R_OPTS "--with-nth 2.. --bind='ctrl-y:execute-silent(echo -n {2..} | ${smart-copy})+abort'" \
+            --set FZF_CTRL_T_OPTS "--walker-skip=.git,node_modules,target --preview='${pkgs.bat}/bin/bat --style=plain --color=always --line-range :500 {}' --bind='ctrl-/:change-preview-window(down|hidden|)'" \
+            --set FZF_ALT_C_OPTS "--preview='${pkgs.eza}/bin/eza -T --color=always {} | head -200'"
+        '';
+      };
       mkWrappedTmux = pkgs: let
         tmux-config = pkgs.writeText "tmux.conf" ''
           set  -g default-terminal "tmux-256color"
@@ -129,35 +161,17 @@
         # Equivalent to  inputs'.nixpkgs.legacyPackages.hello;
         packages.default = mkWrappedZsh pkgs;
         packages.tmux = mkWrappedTmux pkgs;
-        packages.fzf-config = pkgs.writeText "fzf-config" ''
-          --layout=reverse
-          --info=inline
-          --height=40%
-          --bind='ctrl-/:toggle-preview'
-          --multi
-        '';
-        packages.smart-copy = pkgs.writeShellScript "smart-copy" ''
-          if [ -n "$WAYLAND_DISPLAY" ]; then
-            ${pkgs.wl-clipboard}/bin/wl-copy
-          elif [ -n "$DISPLAY" ]; then
-            ${pkgs.xclip}/bin/xclip -selection clipboard
-          else
-            cat > /dev/null
-          fi
-        '';
+        packages.fzf = mkWrappedFzf pkgs;
         devShells.default = pkgs.mkShell {
           packages =[
             self'.packages.default
             self'.packages.tmux
-            pkgs.fzf
+            self'.packages.fzf
             pkgs.git
             pkgs.gh
           ];
           env = {
-            FZF_DEFAULT_OPTS_FILE = "${self'.packages.fzf-config}";
-            FZF_CTRL_R_OPTS = "--with-nth 2.. --bind='ctrl-y:execute-silent(echo -n {2..} | ${self'.packages.smart-copy})+abort'";
-            FZF_CTRL_T_OPTS = "--walker-skip=.git,node_modules,target --preview='${pkgs.bat}/bin/bat --style=plain --color=always --line-range :500 {}' --bind='ctrl-/:change-preview-window(down|hidden|)'";
-            FZF_ALT_C_OPTS = "--preview='${pkgs.eza}/bin/eza -T --color=always {} | head -200'";
+            SHELL = "${self'.packages.default}/bin/zsh";
           };
         };
       };
@@ -169,6 +183,7 @@
         overlays.default = final: prev: {
           zsh = mkWrappedZsh final;
           tmux = mkWrappedTmux final;
+          fzf = mkWrappedFzf final;
         };
       };
     };
