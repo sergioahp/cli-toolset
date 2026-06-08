@@ -158,6 +158,13 @@
         # module parameters provide easy access to attributes of the same
         # system.
 
+        # Override the nixpkgs instance used throughout perSystem so that
+        # unfree packages (e.g. claude-code) are allowed to build.
+        _module.args.pkgs = import inputs.nixpkgs {
+          inherit system;
+          config.allowUnfree = true;
+        };
+
         # Equivalent to  inputs'.nixpkgs.legacyPackages.hello;
         packages.default = mkWrappedZsh pkgs;
         packages.tmux = mkWrappedTmux pkgs;
@@ -169,6 +176,8 @@
             self'.packages.fzf
             pkgs.git
             pkgs.gh
+            pkgs.neovim
+            pkgs.claude-code
           ];
           env = {
             SHELL = "${self'.packages.default}/bin/zsh";
